@@ -19,3 +19,5 @@ venv/
 # Streamlit secrets
 .streamlit/secrets.toml
 '@ | Add-Content .gitignore
+
+history/

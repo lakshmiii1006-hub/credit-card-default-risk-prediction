@@ -1,0 +1,10 @@
+﻿tensorflow==2.22.0rc1
+fastapi
+uvicorn
+streamlit
+pandas
+scikit-learn
+joblib
+requests
+pydantic
+google-genai
