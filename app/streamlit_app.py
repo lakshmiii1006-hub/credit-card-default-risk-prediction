@@ -1,6 +1,7 @@
 import os
 import base64
 import html
+import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -308,8 +309,10 @@ render_html(
 # SESSION STATE
 # =========================================================
 
-# History is saved in a small database file, so it survives
-# page refreshes and container restarts.
+# Online, history goes to a Postgres database (set DATABASE_URL), because
+# the free server wipes its files. Locally it goes to a small SQLite file.
+DATABASE_URL = os.getenv("DATABASE_URL")
+
 HISTORY_DB = Path(
     os.getenv(
         "HISTORY_DB",
@@ -318,33 +321,44 @@ HISTORY_DB = Path(
 )
 
 
-def connect_history():
-    HISTORY_DB.parent.mkdir(parents=True, exist_ok=True)
-    return closing(sqlite3.connect(HISTORY_DB, timeout=10))
+def run_sql(sql, values=()):
+    """Run one statement and return any rows."""
+    if DATABASE_URL:
+        import psycopg2
+        connection = psycopg2.connect(DATABASE_URL, connect_timeout=10)
+        sql = sql.replace("?", "%s")
+        id_type = "SERIAL PRIMARY KEY"
+    else:
+        HISTORY_DB.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(HISTORY_DB, timeout=10)
+        id_type = "INTEGER PRIMARY KEY"
+
+    with closing(connection) as db:
+        cursor = db.cursor()
+        cursor.execute(
+            "CREATE TABLE IF NOT EXISTS prediction_log "
+            f"(id {id_type}, record TEXT NOT NULL)"
+        )
+        cursor.execute(sql, values)
+        rows = cursor.fetchall() if cursor.description else []
+        db.commit()
+        return rows
 
 
 def load_history():
-    with connect_history() as db:
-        exists = db.execute(
-            "SELECT 1 FROM sqlite_master WHERE name = 'predictions'"
-        ).fetchone()
-        if not exists:
-            return []
-        return pd.read_sql("SELECT * FROM predictions", db).to_dict("records")
+    rows = run_sql("SELECT record FROM prediction_log ORDER BY id")
+    return [json.loads(row[0]) for row in rows]
 
 
 def save_prediction(record):
-    with connect_history() as db:
-        pd.DataFrame([record]).to_sql(
-            "predictions", db, if_exists="append", index=False
-        )
-        db.commit()
+    run_sql(
+        "INSERT INTO prediction_log (record) VALUES (?)",
+        (json.dumps(record, default=float),)
+    )
 
 
 def clear_history():
-    with connect_history() as db:
-        db.execute("DROP TABLE IF EXISTS predictions")
-        db.commit()
+    run_sql("DELETE FROM prediction_log")
 
 
 st.session_state.history = load_history()
